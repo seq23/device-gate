@@ -2,12 +2,14 @@
 // process name come from the built .app's own Info.plist (appIds), so no app is named here.
 // THE DEVICE GATE's Simulator hands (src/gate.ts): install, wipe, the app's container, links, video.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** A harness or system problem (a tap that cannot be made clear, a Simulator that does not answer): the check is
  *  not-run with this reason, never passed and never called an app failure. */
 export class TestError extends Error { readonly kind = 'test'; }
+/** A live network/service problem (never an app failure): retried as not-run. */
+export class NetworkError extends TestError {}
 /** The app did the wrong thing: the check fails. */
 export class AppFail extends Error { readonly kind = 'app'; }
 
@@ -58,6 +60,24 @@ export class Sim {
     this.terminate(); this.simctl(['uninstall', this.udid, this.ids.bundleId], false);
     this.install(app);
   }
+  /** A clean app state without reinstalling: wipes files inside the app's data container. */
+  cleanState() {
+    this.terminate();
+    const dir = this.container();
+    for (const sub of ['Documents', 'Library', 'tmp']) {
+      const p = join(dir, sub);
+      if (!existsSync(p)) continue;
+      for (const entry of readdirSync(p)) {
+        try { rmSync(join(p, entry), { recursive: true, force: true }); } catch { /* system-held */ }
+      }
+    }
+  }
+  /** Grant, revoke, or reset a Simulator privacy permission (e.g. microphone, photos). */
+  privacy(action: 'grant' | 'revoke' | 'reset', service: string) {
+    this.simctl(['privacy', this.udid, action, service, this.ids.bundleId]);
+  }
+  /** Launch another installed app by bundle id (e.g. com.apple.DocumentsApp). */
+  openOther(bundleId: string) { this.simctl(['launch', this.udid, bundleId]); }
   install(app: string) { if (!existsSync(app)) throw new TestError(`no app at ${app}`); this.simctl(['install', this.udid, app]); }
   /** A link into the app, as a person's tap on one would open it. */
   openUrl(url: string) { this.simctl(['openurl', this.udid, url]); }

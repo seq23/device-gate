@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { pause, run, sleep, TestError, type Sim } from './sim';
 
 export interface Box { x1: number; y1: number; x2: number; y2: number }
-export interface El { text: string; type: string; box: Box; enabled: boolean; value: string }
+export interface El { id?: string; text: string; type: string; box: Box; enabled: boolean; value: string }
 export type Match = string | RegExp;
 
 export interface AxNode { AXUniqueId?: string | null; AXLabel?: string | null; AXValue?: string | null; title?: string | null; type?: string | null;
@@ -21,7 +21,7 @@ export function elements(root: AxNode | AxNode[]): El[] {
   const walk = (n: AxNode, inKb: boolean) => {
     const f = n.frame, box = f && f.width > 0 && f.height > 0 ? { x1: Math.round(f.x), y1: Math.round(f.y), x2: Math.round(f.x + f.width), y2: Math.round(f.y + f.height) } : null;
     const kb = inKb || KEYBOARD_IDS.has(n.AXUniqueId ?? '');
-    if (box) out.push({ text: norm(n.AXLabel || n.title || ''), type: kb ? 'Keyboard' : String(n.type ?? n.role ?? ''), box, enabled: n.enabled !== false, value: n.AXValue ?? '' });
+    if (box) out.push({ ...(n.AXUniqueId ? { id: n.AXUniqueId } : {}), text: norm(n.AXLabel || n.title || ''), type: kb ? 'Keyboard' : String(n.type ?? n.role ?? ''), box, enabled: n.enabled !== false, value: n.AXValue ?? '' });
     for (const c of n.children ?? []) walk(c, kb);
   };
   for (const r of Array.isArray(root) ? root : [root]) walk(r, false);
@@ -49,6 +49,8 @@ export function find(els: El[], m: Match, kind: Kind = 'any'): El | undefined {
   const hits = pool.filter(e => matches(e, m));
   return hits.find(e => typeof m === 'string' && e.text.toLowerCase() === norm(m).toLowerCase()) ?? hits[0];
 }
+/** Finds an element by its accessibility id (testID). */
+export const byId = (els: El[], id: string): El | undefined => els.find(e => e.id === id);
 export const center = (b: Box) => ({ x: Math.round((b.x1 + b.x2) / 2), y: Math.round((b.y1 + b.y2) / 2) });
 const overlaps = (a: Box, b: Box) => Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 2 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 2;
 /** The keyboard's box on screen, or null. A closed keyboard stays in AXe's tree, moved below the screen (y 874 or 952

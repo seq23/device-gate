@@ -62,3 +62,8 @@ test('results: a group that uploaded nothing, or an empty file, fails the run; n
   assert.match(joinGroups({}, {}, () => '').problems.join(), /holds no group/);
   assert.match(joinGroups(groups, { Z: 'Z' }, () => '').problems.join(), /group Z: not in groups.json/);
 });
+
+test('parsePatch reads optional # build: and # expect: lines for two-build and targeted mutation proofs', () => {
+  const m = parsePatch('p1', '# check: a, b\n# breaks: broken\n# build: store\n# expect: missing key\n# expect: fallback\ndiff --git a/x b/x\n');
+  assert.deepEqual(m, { name: 'p1', checks: ['a', 'b'], breaks: 'broken', build: 'store', expect: ['missing key', 'fallback'] });
+});

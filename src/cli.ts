@@ -16,6 +16,7 @@ import type { ChecksModule } from './types';
 
 const argv = process.argv.slice(2), cmd = argv[0];
 const arg = (n: string) => { const i = argv.indexOf(n); return i > 0 ? argv[i + 1] : undefined; };
+const args = (n: string) => { const out: string[] = []; for (let i = 0; i < argv.length - 1; i++) if (argv[i] === n) out.push(argv[i + 1]!); return out; };
 const stop = (s: string): never => { console.log(s); process.exit(2); };
 
 async function load(dir: string): Promise<ChecksModule> {
@@ -42,6 +43,8 @@ async function main() {
   }
   if (cmd !== 'run') stop(`NAMED STOP [GATE_USAGE] unknown command "${cmd ?? ''}" (lint, plan or run)`);
   const udid = arg('--udid') ?? stop('NAMED STOP [GATE_USAGE] --udid is needed'), app = resolve(arg('--app') ?? stop('NAMED STOP [GATE_USAGE] --app is needed'));
+  const gateApp = arg('--gate-app') ? resolve(arg('--gate-app')!) : app;
+  const expectWhy = args('--expect-why');
   const out = resolve(arg('--out') ?? 'gate-out');
   const groups = readGroups(dir), names = arg('--checks')?.split(',').filter(Boolean) ?? groups[arg('--group') ?? ''] ?? [];
   if (run('xcrun', ['simctl', 'list', 'devices', udid]).out.indexOf('Booted') < 0) stop(`NAMED STOP [GATE_NO_SIMULATOR] ${udid} is not a booted Simulator`);
@@ -57,7 +60,7 @@ async function main() {
     if (built.status !== 0) log(`${src} did not build: ${built.err.slice(0, 300)}`);
   }
   const sim = new Sim(udid, ids, log);
-  const r = await runGate({ names, checks: mod.CHECKS, out, app, log, expectFail: argv.includes('--expect-fail'),
+  const r = await runGate({ names, checks: mod.CHECKS, out, app, gateApp, log, expectFail: argv.includes('--expect-fail'), expectWhy,
     deps: { sim, ui: d => new Ui(sim, d, log, mod.LAYOUT), crashes: since => crashReports(since, ids.process), crashSummary, ocr, pdftext } });
   console.log(r.summary);
   process.exit(r.exit);

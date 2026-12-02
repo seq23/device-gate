@@ -5,7 +5,12 @@ import type { Layout, Ui } from './ui';
 export type Result = 'pass' | 'fail' | 'not-run';
 export interface Attempt { result: Result; why: string }
 
-export interface Ctx { sim: Sim; ui: Ui; app: string; work: string; log: (s: string) => void;
+export interface Ctx { sim: Sim; ui: Ui; app: string;
+  /** The store (clean) build path (alias for `app`). */
+  storeApp: string;
+  /** The gate (second) build path when the workflow builds two apps; otherwise equals `app`. */
+  gateApp: string;
+  work: string; log: (s: string) => void;
   /** The compiled helpers (src/ocr.swift: Vision OCR of the screen; src/pdftext.swift: a PDF's text). */
   ocr: string; pdftext: string;
   /** Expectations missed on a screen the walk could go on from (her rule 28 Nov 2026: get every error in one go).

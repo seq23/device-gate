@@ -130,3 +130,13 @@ test('want() notes a miss and walks on; it never throws', () => {
   assert.equal(want(c, 'Restore ›', 'Settings'), undefined);
   assert.equal((c as { misses: string[] }).misses.length, 1);
 });
+
+test('v1.1.0: caught() honors expectWhy and runGate passes gateApp alongside storeApp/app', async () => {
+  assert.equal(caught([{ result: 'fail', why: 'missing price label' }], ['price']), true);
+  assert.equal(caught([{ result: 'fail', why: 'different error' }], ['price']), false);
+  let seen: { app: string; storeApp: string; gateApp: string } | undefined;
+  const two = { min: 1, run: (c: { app: string; storeApp: string; gateApp: string; ui: { steps: number } }) => { c.ui.steps += 1; seen = { app: c.app, storeApp: c.storeApp, gateApp: c.gateApp }; return 'ok'; } };
+  const r = await runGate({ names: ['two'], checks: { two: two as never }, out: out(), app: '/store.app', gateApp: '/gate.app', deps: fakeDeps() });
+  assert.equal(r.exit, 0);
+  assert.deepEqual(seen, { app: '/store.app', storeApp: '/store.app', gateApp: '/gate.app' });
+});
