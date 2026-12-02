@@ -42,3 +42,25 @@ test('mutation runs judge with --expect-fail; the real gate never does', () => {
   assert.match(mut!, /--expect-fail/);
   assert.doesNotMatch(real!, /--expect-fail/);
 });
+
+test('v1.1.0 generic inputs: install-dir, two builds (gate-build-env), encrypted artifacts, test key secret & redaction', () => {
+  for (const input of ['install-dir', 'before-prebuild', 'before-build', 'gate-build-env', 'before-gate-build', 'verify-builds', 'encrypt-artifacts']) {
+    assert.match(wf, new RegExp(`^\\s+${input}:$`, 'm'), `input ${input} declared`);
+  }
+  assert.match(wf, /gate-test-key:/);
+  assert.match(wf, /GATE_TEST_KEY_MISSING/);
+  assert.match(wf, /openssl enc -aes-256-cbc -pbkdf2/);
+  assert.match(wf, /openssl enc -d -aes-256-cbc -pbkdf2/);
+  assert.match(wf, /No evidence file carries the test key/);
+  assert.match(wf, /--gate-app "\$GATE_APP_PATH"/);
+});
+
+test('docs/add-a-gate.md triggers are cron, workflow_dispatch, and device-gate/mutate** only (never pull_request or push to main)', () => {
+  const doc = readFileSync(join(root, 'docs', 'add-a-gate.md'), 'utf8');
+  const yaml = doc.slice(doc.indexOf('```yaml'), doc.indexOf('```', doc.indexOf('```yaml') + 7));
+  assert.match(yaml, /schedule:/);
+  assert.match(yaml, /workflow_dispatch:/);
+  assert.match(yaml, /branches:\s*\['device-gate\/mutate\*\*'\]/);
+  assert.doesNotMatch(yaml, /pull_request:/);
+  assert.doesNotMatch(yaml, /branches:\s*\[main/);
+});

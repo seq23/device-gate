@@ -1,12 +1,14 @@
 # Add a gate to a new app
 
 For an Expo app with an iOS build (`npx expo prebuild` makes `ios/<Name>.xcworkspace`). Every path below is from the
-folder that holds the app's `package.json` (`app-dir`; `.` when the app is the repo root).
+folder that holds the app's `package.json` (`app-dir`; `.` when the app is the repo root). For a monorepo whose
+`package-lock.json` lives at the repo root while the mobile app lives in `apps/mobile`, set `install-dir: '.'` and
+`app-dir: 'apps/mobile'`.
 
 ## 1. Pin the harness
 
 ```sh
-npm install --save-dev "github:seq23/device-gate#v1.0.0" tsx
+npm install --save-dev "github:seq23/device-gate#v1.1.0" tsx
 ```
 
 `package-lock.json` now holds the exact sha. Use a tag, never a branch.
@@ -40,6 +42,8 @@ Rules the review holds you to:
   `fail` only where the next step needs it.
 - `min` is the fewest taps, typed boxes and things seen a real walk takes. A pass under it is not-run (Rule 0).
 - Throw `AppFail` (or `fail()`) only when the app did the wrong thing; `TestError` when the robot could not.
+- When `gate-build-env` is set, two Release `.app` builds are built: `c.app` / `c.storeApp` (the clean store build) and
+  `c.gateApp` (the second build with `gate-build-env` applied).
 
 **`groups.json`**: every check in exactly one group; one group = one Simulator job (5 run at once).
 
@@ -48,7 +52,8 @@ Rules the review holds you to:
 ```
 
 **`mutations/<name>.patch`**: one per way the app can break, from the repo root (`git diff` output), with a header.
-Every check must be named by at least one patch.
+Every check must be named by at least one patch. Optional headers: `# build: store` (build under clean store env) and
+`# expect: <substring>` (the failing check's `why` must mention `<substring>`).
 
 ```
 # check: first-open
@@ -61,19 +66,20 @@ Check it all before any macOS runner: `npx tsx node_modules/@seq23/device-gate/s
 
 ## 3. The caller workflow: `.github/workflows/device-gate.yml`
 
+The gate runs **nightly on `main`** (`schedule`), **by hand** (`workflow_dispatch`), and on **mutation branches**
+(`push` to `device-gate/mutate**`) — **never** on `pull_request` or `push` to `main`.
+
 ```yaml
 name: Device gate (Simulator)
 on:
-  pull_request:
-    branches: [main]
-    paths: ['src/**', 'app/**', 'assets/**', 'package*.json', 'app.json', 'app.config.*', 'scripts/device-gate/**', '.github/workflows/device-gate.yml']
-  push:
-    branches: [main, 'device-gate/mutate**']
-    paths: ['src/**', 'app/**', 'assets/**', 'package*.json', 'app.json', 'app.config.*', 'scripts/device-gate/**', '.github/workflows/device-gate.yml']
+  schedule:
+    - cron: '0 8 * * *'   # 02:00 CST / 03:00 CDT
   workflow_dispatch:
     inputs:
       mutate: { description: 'none, all, or patch names', default: none, type: string }
       group: { description: 'all, or group names', default: all, type: string }
+  push:
+    branches: ['device-gate/mutate**']
 permissions:
   contents: read
   actions: read
@@ -82,7 +88,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   gate:
-    uses: seq23/device-gate/.github/workflows/gate.yml@<sha of v1.0.0>   # v1.0.0
+    uses: seq23/device-gate/.github/workflows/gate.yml@<sha of v1.1.0>   # v1.1.0
     with:
       app-name: DreamWedding
       build-paths: src app assets package.json package-lock.json app.json
@@ -91,9 +97,13 @@ jobs:
 ```
 
 - `build-paths`: every file the app is built from, and nothing else (a change to `checks.ts` must not rebuild).
+- `install-dir`: set to `.` when `package-lock.json` is at the repo root and `app-dir` is a subdirectory.
+- `gate-build-env`, `before-prebuild`, `before-build`, `before-gate-build`, `verify-builds`: optional build hooks for apps
+  that build a second gate `.app` alongside the clean store `.app`.
+- `encrypt-artifacts: true` + `secrets: { gate-test-key: ${{ secrets.REVENUECAT_TEST_STORE_KEY }} }`: encrypts cached and
+  uploaded `.app` archives and redacts the secret from evidence files when a test key is embedded in the gate build.
 - The workflow file must be on main before `workflow_dispatch` works; until then the mutation proof runs from a push to
   a `device-gate/mutate*` branch.
-- No secrets reach the gate. A build switch the gate needs goes in `before-build` (a command, run after `pod install`).
 - macOS runners are shared by every app's gate: start only the runs you need and cancel your own superseded ones.
 
 ## 4. Prove it

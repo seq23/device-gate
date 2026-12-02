@@ -1,14 +1,14 @@
 # THE DEVICE GATE (reusable): an app's real iPhone build, made in Release for the iOS Simulator from the calling
 # commit, walked by a robot through every check of the app's gate folder, on free GitHub macOS runners.
 # Called by each app (docs/add-a-gate.md):
-#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.0.0, never a branch
+#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.1.0, never a branch
 # The harness code the jobs run is the app's own pinned copy (its package-lock.json resolves
-# "@seq23/device-gate": "github:seq23/device-gate#v1.0.0" to a sha); the plan job stops when that copy's version is
+# "@seq23/device-gate": "github:seq23/device-gate#v1.1.0" to a sha); the plan job stops when that copy's version is
 # not this file's HARNESS_VERSION, so the workflow and the code are always the same release.
 #
-# Jobs: plan (Linux: lint the gate folder, the matrix) → build (one app, or one broken app per mutation) → run (one
-# job per group, or per mutation; fail-fast off, so every group and every check runs and reports) → merge (one result
-# for every check of groups.json; a group that uploaded nothing fails it).
+# Jobs: plan (Linux: lint the gate folder, the matrix) → build (one app, or store + gate apps, or one broken app per
+# mutation) → run (one job per group, or per mutation; fail-fast off, so every group and every check runs and reports)
+# → merge (one result for every check of groups.json; a group that uploaded nothing fails it).
 # Mutation proof: mutate=all (or names) builds one broken app per mutations/<name>.patch and passes only if every
 # check its "# check:" line names is caught: at least one try failed and no try passed.
 name: device-gate (reusable)
@@ -24,11 +24,15 @@ on:
         type: string
         required: true
       app-dir:
-        description: The folder with the app's package.json (which pins @seq23/device-gate) and its Expo project
+        description: The folder with the app's Expo project (and package.json unless install-dir is set)
         type: string
         default: '.'
+      install-dir:
+        description: Optional folder holding package-lock.json for npm ci/cache (defaults to app-dir; use '.' for monorepos)
+        type: string
+        default: ''
       gate-dir:
-        description: The gate folder (checks.ts, groups.json, mutations/), from app-dir
+        description: The gate folder (checks.ts, groups.json, mutations/), relative to app-dir (may start with '../')
         type: string
         default: scripts/device-gate
       mutate:
@@ -39,22 +43,50 @@ on:
         description: all, or comma-separated group names of groups.json (real gate only)
         type: string
         default: all
-      before-build:
-        description: Optional command run in app-dir after pod install, before the builds (no secrets reach this workflow)
+      before-prebuild:
+        description: Optional command run in app-dir after npm ci and before expo prebuild
         type: string
         default: ''
+      before-build:
+        description: Optional command run in app-dir after pod install, before the store build
+        type: string
+        default: ''
+      gate-build-env:
+        description: Optional shell exports to build a second ("gate") .app in addition to the clean store .app
+        type: string
+        default: ''
+      before-gate-build:
+        description: Optional command run in app-dir after the store build and before the gate build (e.g. pod flag)
+        type: string
+        default: ''
+      verify-builds:
+        description: Optional shell command run in app-dir after builds complete (e.g. verify store/gate build invariants)
+        type: string
+        default: ''
+      encrypt-artifacts:
+        description: Encrypt cached and uploaded .app archives with secrets.gate-test-key (required when a test key is embedded)
+        type: boolean
+        default: false
       node-version:
+        description: Node.js version for Linux and macOS jobs
         type: string
         default: 22.23.5
       runner:
+        description: GitHub macOS runner label
         type: string
         default: macos-26
       max-parallel:
+        description: Maximum concurrent Simulator jobs
         type: number
         default: 5
+    secrets:
+      gate-test-key:
+        description: Optional test-store / gate key secret (exposed as GATE_TEST_KEY; required when encrypt-artifacts is true; redacted from evidence)
+        required: false
 env:
-  HARNESS_VERSION: 1.0.0
+  HARNESS_VERSION: 1.1.0
   APP: ${{ inputs.app-dir }}
+  INSTALL_DIR: ${{ inputs.install-dir || inputs.app-dir }}
   GATE: ${{ inputs.app-dir }}/${{ inputs.gate-dir }}
   MUTATE: ${{ inputs.mutate }}
 jobs:
@@ -65,15 +97,17 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       mutations: ${{ steps.plan.outputs.mutations }}
       groups: ${{ steps.plan.outputs.groups }}
+      gate-path: ${{ steps.plan.outputs.gate-path }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
-          cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
+          cache-dependency-path: ${{ inputs.install-dir || inputs.app-dir }}/package-lock.json
       - run: npm ci --no-audit --no-fund --ignore-scripts
-        working-directory: ${{ inputs.app-dir }}
+        working-directory: ${{ inputs.install-dir || inputs.app-dir }}
       - name: The app's harness is this release
         working-directory: ${{ inputs.app-dir }}
         run: |
@@ -83,14 +117,16 @@ jobs:
       - name: Lint the gate folder and plan the jobs
         id: plan
         run: |
-          (cd "$APP" && npx tsx "$H/src/cli.ts" lint --dir "$GITHUB_WORKSPACE/$GATE")
-          m=$(cd "$APP" && npx tsx "$H/src/cli.ts" plan --dir "$GITHUB_WORKSPACE/$GATE" --mutate "$MUTATE" --group '${{ inputs.group }}')
+          GATE_PATH=$(node -p "require('node:path').posix.normalize(process.argv[1])" "$GATE")
+          echo "gate-path=$GATE_PATH" >> "$GITHUB_OUTPUT"
+          (cd "$APP" && npx tsx "$H/src/cli.ts" lint --dir "$GITHUB_WORKSPACE/$GATE_PATH")
+          m=$(cd "$APP" && npx tsx "$H/src/cli.ts" plan --dir "$GITHUB_WORKSPACE/$GATE_PATH" --mutate "$MUTATE" --group '${{ inputs.group }}')
           echo "$m" | jq -e 'length > 0' > /dev/null || { echo "NAMED STOP [GATE_NOTHING_TO_RUN] $m"; exit 2; }
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
           echo "mutations=$(echo "$m" | jq -c '[.[] | select(.kind == "mutation") | .name]')" >> "$GITHUB_OUTPUT"
-          echo "groups=$(jq -c '[keys_unsorted[] | select(startswith("_") | not)]' "$GATE/groups.json")" >> "$GITHUB_OUTPUT"
+          echo "groups=$(jq -c '[keys_unsorted[] | select(startswith("_") | not)]' "$GATE_PATH/groups.json")" >> "$GITHUB_OUTPUT"
           echo "$m" | jq -r '.[] | "\(.kind) \(.name): \(.checks)"'
-          mkdir -p harness && cp "$H/src/result.mjs" "$GATE/groups.json" harness/
+          mkdir -p harness && cp "$H/src/result.mjs" "$GATE_PATH/groups.json" harness/
       - uses: actions/upload-artifact@v4
         with:
           name: device-gate-harness
@@ -100,7 +136,7 @@ jobs:
   build:
     needs: plan
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     defaults:
       run:
         working-directory: ${{ inputs.app-dir }}
@@ -108,35 +144,52 @@ jobs:
       EXPO_NO_TELEMETRY: '1'
       CI: '1'
       MUTATIONS: ${{ needs.plan.outputs.mutations }}
+      GATE_PATH: ${{ needs.plan.outputs.gate-path }}
+      GATE_TEST_KEY: ${{ secrets.gate-test-key }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Encryption key check
+        if: inputs.encrypt-artifacts
+        run: '[ -n "$GATE_TEST_KEY" ] || { echo "NAMED STOP [GATE_TEST_KEY_MISSING] encrypt-artifacts requires secrets.gate-test-key"; exit 2; }'
       - name: Use the newest Xcode on the runner
         run: |
-          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
-          sudo xcode-select -s "$XCODE"
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
-          cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
+          cache-dependency-path: ${{ inputs.install-dir || inputs.app-dir }}/package-lock.json
       # The app is a pure function of its sources: a run on the same sources (and the same patches) reuses it.
       - name: Cache keys
         id: key
         working-directory: .
+        env:
+          GATE_ENV_CFG: ${{ inputs.gate-build-env }}
+          PRE_CFG: ${{ inputs.before-prebuild }}
+          BEFORE_CFG: ${{ inputs.before-build }}
+          BEFORE_GATE_CFG: ${{ inputs.before-gate-build }}
+          ENC_CFG: ${{ inputs.encrypt-artifacts }}
         run: |
           [ -n "$(git ls-tree -r HEAD -- ${{ inputs.build-paths }})" ] || { echo "NAMED STOP [GATE_NO_SOURCES] build-paths match no file"; exit 2; }
-          src=$(git ls-tree -r HEAD -- ${{ inputs.build-paths }} "$GATE/mutations" | shasum -a 256 | cut -c1-40)
-          pods=$(git ls-tree -r HEAD -- "$APP/package-lock.json" "$APP/app.json" "$APP/app.config.ts" "$APP/app.config.js" | shasum -a 256 | cut -c1-40)
-          echo "apps=device-gate-v1-${{ inputs.app-name }}-$(echo "$MUTATIONS" | shasum | cut -c1-12)-$src" >> "$GITHUB_OUTPUT"
+          cfg=$(printf '%s\n%s\n%s\n%s\n%s\n' "$GATE_ENV_CFG" "$PRE_CFG" "$BEFORE_CFG" "$BEFORE_GATE_CFG" "$ENC_CFG" | shasum -a 256 | cut -c1-12)
+          src=$(git ls-tree -r HEAD -- ${{ inputs.build-paths }} "$GATE_PATH/mutations" | shasum -a 256 | cut -c1-40)
+          pods=$(git ls-tree -r HEAD -- "$INSTALL_DIR/package-lock.json" "$APP/app.json" "$APP/app.config.ts" "$APP/app.config.js" | shasum -a 256 | cut -c1-40)
+          echo "apps=device-gate-v1.1-${{ inputs.app-name }}-$cfg-$(echo "$MUTATIONS" | shasum | cut -c1-12)-$src" >> "$GITHUB_OUTPUT"
           echo "pods=device-gate-pods-${{ runner.os }}-$pods" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: apps
         with:
-          path: ${{ inputs.app-dir }}/apps
+          path: ${{ inputs.app-dir }}/packed
           key: ${{ steps.key.outputs.apps }}
       - run: npm ci --no-audit --no-fund
         if: steps.apps.outputs.cache-hit != 'true'
+        working-directory: ${{ inputs.install-dir || inputs.app-dir }}
+      - name: Before prebuild (the app's own step)
+        if: steps.apps.outputs.cache-hit != 'true' && inputs.before-prebuild != ''
+        run: ${{ inputs.before-prebuild }}
       - name: Generate the iOS project
         if: steps.apps.outputs.cache-hit != 'true'
         run: npx expo prebuild --platform ios --no-install > prebuild.log 2>&1 || { tail -40 prebuild.log; exit 1; }
@@ -148,40 +201,81 @@ jobs:
       - name: Install pods
         if: steps.apps.outputs.cache-hit != 'true'
         run: cd ios && pod install --repo-update > ../pods.log 2>&1 || { tail -60 ../pods.log; exit 1; }
-      - name: Before the build (the app's own step)
+      - name: Before the store build (the app's own step)
         if: steps.apps.outputs.cache-hit != 'true' && inputs.before-build != ''
         run: ${{ inputs.before-build }}
-      - name: Build the app (and one broken app per mutation)
+      - name: Build the app (store, optional gate, and one broken app per mutation)
         if: steps.apps.outputs.cache-hit != 'true'
         env:
           NAME: ${{ inputs.app-name }}
+          HAS_GATE_BUILD: ${{ inputs.gate-build-env != '' }}
+          GATE_BUILD_ENV: ${{ inputs.gate-build-env }}
+          BEFORE_GATE_BUILD: ${{ inputs.before-gate-build }}
         run: |
-          build() { # build <dest dir>: Release for the Simulator, from a clean Metro cache so no patch leaks between builds
+          set -e
+          WS=$(ls -d ios/*.xcworkspace 2>/dev/null | head -1); [ -n "$WS" ] || WS="ios/$NAME.xcworkspace"
+          SCHEME=$(basename "$WS" .xcworkspace)
+          build() { # build <dest dir>: Release for the Simulator, from a clean Metro cache so no switch leaks between builds
             rm -rf "${TMPDIR:-/tmp}"/metro-* "${TMPDIR:-/tmp}"/haste-map-* node_modules/.cache
-            xcodebuild -workspace "ios/$NAME.xcworkspace" -scheme "$NAME" -configuration Release \
+            xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
               -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
               ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= build > "xcodebuild-$(basename "$1").log" 2>&1 \
               || { grep -E 'error:|BUILD FAILED' "xcodebuild-$(basename "$1").log" | head -40; tail -40 "xcodebuild-$(basename "$1").log"; exit 1; }
-            mkdir -p "$1" && rm -rf "$1/$NAME.app" && cp -R "build/Build/Products/Release-iphonesimulator/$NAME.app" "$1/"
+            mkdir -p "$1" && rm -rf "$1/$NAME.app" && cp -R "build/Build/Products/Release-iphonesimulator/$SCHEME.app" "$1/$NAME.app"
           }
-          if [ "$MUTATIONS" = '[]' ]; then build apps/app; fi
-          for n in $(echo "$MUTATIONS" | jq -r '.[]'); do
-            p="$GITHUB_WORKSPACE/$GATE/mutations/$n.patch"
+          mutate() { # mutate <name> <dest>
+            p="$GITHUB_WORKSPACE/$GATE_PATH/mutations/$1.patch"
             (cd "$GITHUB_WORKSPACE" && git apply "$p") || { echo "NAMED STOP [GATE_MUTATION_STALE] $p no longer applies"; exit 2; }
-            build "apps/mut-$n"
+            build "$2"
             (cd "$GITHUB_WORKSPACE" && git apply -R "$p")
+          }
+          muts=$(echo "$MUTATIONS" | jq -r '.[]')
+          kind() { sed -n 's/^# build: //p' "$GITHUB_WORKSPACE/$GATE_PATH/mutations/$1.patch" | head -1 | tr -d ' '; }
+          if [ "$MUTATIONS" = '[]' ]; then build apps/app; fi
+          for n in $muts; do
+            k=$(kind "$n")
+            if [ "$HAS_GATE_BUILD" != 'true' ] || [ "$k" = store ]; then
+              dest="apps/mut-$n"
+              [ "$HAS_GATE_BUILD" = 'true' ] && [ "$k" = store ] && dest="apps/mut-$n-store"
+              mutate "$n" "$dest"
+            fi
           done
+          if [ "$HAS_GATE_BUILD" = 'true' ]; then
+            if [ -n "$BEFORE_GATE_BUILD" ]; then eval "$BEFORE_GATE_BUILD"; fi
+            eval "$GATE_BUILD_ENV"
+            if [ "$MUTATIONS" = '[]' ]; then build apps/gate; fi
+            for n in $muts; do
+              k=$(kind "$n")
+              if [ "$k" != store ]; then mutate "$n" "apps/mut-$n"; fi
+            done
+          fi
+      - name: Verify builds (the app's own step)
+        if: steps.apps.outputs.cache-hit != 'true' && inputs.verify-builds != ''
+        run: ${{ inputs.verify-builds }}
+      - name: Pack the apps
+        if: steps.apps.outputs.cache-hit != 'true'
+        env:
+          NAME: ${{ inputs.app-name }}
+          ENCRYPT: ${{ inputs.encrypt-artifacts }}
+        run: |
+          mkdir -p packed
+          for d in apps/*/; do
+            n=$(basename "$d")
+            if [ "$ENCRYPT" = 'true' ]; then
+              ditto -c -k --keepParent "$d/$NAME.app" "$n.zip"
+              openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:GATE_TEST_KEY -in "$n.zip" -out "packed/$n.zip.enc"
+              rm "$n.zip"
+            else
+              ditto -c -k --keepParent "$d/$NAME.app" "packed/$n.zip"
+            fi
+          done
+          ls -la packed
       - uses: actions/cache/save@v4
         if: steps.apps.outputs.cache-hit != 'true'
         with:
-          path: ${{ inputs.app-dir }}/apps
+          path: ${{ inputs.app-dir }}/packed
           key: ${{ steps.key.outputs.apps }}
-      - name: Pack the apps
-        env:
-          NAME: ${{ inputs.app-name }}
-        run: |
-          mkdir -p packed && for d in apps/*/; do n=$(basename "$d"); ditto -c -k --keepParent "$d/$NAME.app" "packed/$n.zip"; done; ls -la packed
       - uses: actions/upload-artifact@v4
         with:
           name: device-gate-apps
@@ -209,23 +303,63 @@ jobs:
       KIND: ${{ matrix.item.kind }}
       ITEM: ${{ matrix.item.name }}
       CHECKS: ${{ matrix.item.checks }}
+      GATE_PATH: ${{ needs.plan.outputs.gate-path }}
+      GATE_TEST_KEY: ${{ secrets.gate-test-key }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
-          cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
+          cache-dependency-path: ${{ inputs.install-dir || inputs.app-dir }}/package-lock.json
       - run: npm ci --no-audit --no-fund
+        working-directory: ${{ inputs.install-dir || inputs.app-dir }}
       - uses: actions/download-artifact@v4
         with:
           name: device-gate-apps
           path: ${{ inputs.app-dir }}/packed
       - name: Unpack the app
+        env:
+          ENCRYPT: ${{ inputs.encrypt-artifacts }}
         run: |
-          n=app; [ "$KIND" = mutation ] && n="mut-$ITEM"
-          mkdir -p "apps/$n" && ditto -x -k "packed/$n.zip" "apps/$n" && test -d "apps/$n/$NAME.app"
-          echo "APP_PATH=$PWD/apps/$n/$NAME.app" >> "$GITHUB_ENV"
+          unpack() {
+            local n="$1"
+            mkdir -p "apps/$n"
+            if [ "$ENCRYPT" = 'true' ]; then
+              [ -n "$GATE_TEST_KEY" ] || { echo "NAMED STOP [GATE_TEST_KEY_MISSING] encrypt-artifacts requires secrets.gate-test-key"; exit 2; }
+              openssl enc -d -aes-256-cbc -pbkdf2 -pass env:GATE_TEST_KEY -in "packed/$n.zip.enc" -out "packed/$n.zip"
+              ditto -x -k "packed/$n.zip" "apps/$n" && rm "packed/$n.zip"
+            else
+              ditto -x -k "packed/$n.zip" "apps/$n"
+            fi
+            test -d "apps/$n/$NAME.app"
+          }
+          if [ "$KIND" = mutation ]; then
+            if [ -f "packed/mut-$ITEM-store.zip" ] || [ -f "packed/mut-$ITEM-store.zip.enc" ]; then
+              unpack "mut-$ITEM-store"
+              echo "APP_PATH=$PWD/apps/mut-$ITEM-store/$NAME.app" >> "$GITHUB_ENV"
+              if [ -f "packed/mut-$ITEM.zip" ] || [ -f "packed/mut-$ITEM.zip.enc" ]; then
+                unpack "mut-$ITEM"
+                echo "GATE_APP_PATH=$PWD/apps/mut-$ITEM/$NAME.app" >> "$GITHUB_ENV"
+              else
+                echo "GATE_APP_PATH=$PWD/apps/mut-$ITEM-store/$NAME.app" >> "$GITHUB_ENV"
+              fi
+            else
+              unpack "mut-$ITEM"
+              echo "APP_PATH=$PWD/apps/mut-$ITEM/$NAME.app" >> "$GITHUB_ENV"
+              echo "GATE_APP_PATH=$PWD/apps/mut-$ITEM/$NAME.app" >> "$GITHUB_ENV"
+            fi
+          else
+            unpack app
+            echo "APP_PATH=$PWD/apps/app/$NAME.app" >> "$GITHUB_ENV"
+            if [ -f "packed/gate.zip" ] || [ -f "packed/gate.zip.enc" ]; then
+              unpack gate
+              echo "GATE_APP_PATH=$PWD/apps/gate/$NAME.app" >> "$GITHUB_ENV"
+            else
+              echo "GATE_APP_PATH=$PWD/apps/app/$NAME.app" >> "$GITHUB_ENV"
+            fi
+          fi
           echo "H=$(dirname "$(node -p "require.resolve('@seq23/device-gate/package.json')")")" >> "$GITHUB_ENV"
       - name: Install AXe
         working-directory: .
@@ -262,19 +396,30 @@ jobs:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
           set +e
-          out="$PWD/gate-out"; dir="$GITHUB_WORKSPACE/$GATE"
+          out="$PWD/gate-out"; dir="$GITHUB_WORKSPACE/$GATE_PATH"
           if [ "$KIND" = mutation ]; then
             echo "breaks: $(sed -n 's/^# breaks: //p' "$dir/mutations/$ITEM.patch")"
-            npx tsx "$H/src/cli.ts" run --dir "$dir" --checks "$CHECKS" --udid "$UDID" --app "$APP_PATH" --out "$out" --expect-fail | tee gate.log; s=${PIPESTATUS[0]}
+            expect=(); while IFS= read -r w; do expect+=(--expect-why "$w"); done < <(sed -n 's/^# expect: //p' "$dir/mutations/$ITEM.patch")
+            npx tsx "$H/src/cli.ts" run --dir "$dir" --checks "$CHECKS" --udid "$UDID" --app "$APP_PATH" --gate-app "$GATE_APP_PATH" --out "$out" --expect-fail "${expect[@]}" | tee gate.log; s=${PIPESTATUS[0]}
             { echo "## Mutation $ITEM"; echo; echo '```'; tail -12 gate.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           else
-            npx tsx "$H/src/cli.ts" run --dir "$dir" --group "$ITEM" --udid "$UDID" --app "$APP_PATH" --out "$out" | tee gate.log
+            npx tsx "$H/src/cli.ts" run --dir "$dir" --group "$ITEM" --udid "$UDID" --app "$APP_PATH" --gate-app "$GATE_APP_PATH" --out "$out" | tee gate.log
             echo "$GATE_DEVICE" > "$out/device.txt"
             node "$H/src/result.mjs" --groups "$dir/groups.json" "$out/result.json" "$ITEM=$out/checks.tsv" | tee result.log; s=${PIPESTATUS[0]}
             { echo "## Device gate, group $ITEM"; echo; echo "Device: $GATE_DEVICE · commit ${GITHUB_SHA::7}"; echo; echo '```'; cat result.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           test -s "$out/checks.tsv" || { echo "NAMED STOP [GATE_NO_RESULTS] the run wrote no checks.tsv row"; exit 2; }
           exit $s
+      - name: No evidence file carries the test key
+        if: always()
+        run: |
+          if [ -n "$GATE_TEST_KEY" ] && [ -d gate-out ]; then
+            grep -r -l -F "$GATE_TEST_KEY" gate-out 2>/dev/null | while read -r f; do
+              sed -i '' "s/$GATE_TEST_KEY/[gate-test-key]/g" "$f"
+              echo "redacted $f"
+            done
+          fi
+          true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

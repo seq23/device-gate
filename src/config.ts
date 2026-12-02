@@ -7,11 +7,15 @@ import { spawnSync } from 'node:child_process';
 // @ts-ignore plain JavaScript module
 import { groupsOf } from './result.mjs';
 
-export interface Mutation { name: string; checks: string[]; breaks: string }
-/** A mutation patch's header: "# check: a,b" (the checks it must make fail) and "# breaks: what it breaks". */
+export interface Mutation { name: string; checks: string[]; breaks: string; build?: 'store' | 'gate'; expect?: string[] }
+/** A mutation patch's header: "# check: a,b" (the checks it must make fail), "# breaks: what it breaks",
+ *  optional "# build: store|gate", and optional "# expect: <substring>" lines. */
 export function parsePatch(name: string, text: string): Mutation {
   const head = (k: string) => (new RegExp(`^# ${k}: (.*)$`, 'm').exec(text)?.[1] ?? '').trim();
-  return { name, checks: head('check').split(',').map(s => s.trim()).filter(Boolean), breaks: head('breaks') };
+  const buildRaw = head('build');
+  const build = buildRaw === 'store' || buildRaw === 'gate' ? buildRaw : undefined;
+  const expect = [...text.matchAll(/^# expect: (.*)$/gm)].map(m => m[1]!.trim()).filter(Boolean);
+  return { name, checks: head('check').split(',').map(s => s.trim()).filter(Boolean), breaks: head('breaks'), ...(build ? { build } : {}), ...(expect.length ? { expect } : {}) };
 }
 /** The app's mutations/*.patch, by name (file name without .patch). */
 export function readMutations(dir: string): Mutation[] {

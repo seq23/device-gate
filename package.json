@@ -1,6 +1,6 @@
 {
   "name": "@seq23/device-gate",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The shared iPhone gate: walks an app's real iOS build on a GitHub Simulator, check by check.",
   "license": "UNLICENSED",
   "private": true,

@@ -37,9 +37,13 @@ export function decide(tries: Attempt[], max = 3): { result: Result | 'again'; w
   return { result: 'again', why: '' };
 }
 /** Mutation proof: the broken app was caught by this check when at least one try failed and no try passed. A pass
- *  on any try means the check can miss the break; all not-run means the harness, not the break, stopped it. */
-export function caught(tries: Attempt[]): boolean {
-  return tries.some(t => t.result === 'fail') && !tries.some(t => t.result === 'pass');
+ *  on any try means the check can miss the break; all not-run means the harness, not the break, stopped it.
+ *  When `expectWhy` substrings are given (# expect: lines), at least one failing try must match every substring. */
+export function caught(tries: Attempt[], expectWhy: string[] = []): boolean {
+  const fails = tries.filter(t => t.result === 'fail');
+  if (!fails.length || tries.some(t => t.result === 'pass')) return false;
+  if (!expectWhy.length) return true;
+  return fails.some(f => expectWhy.every(w => f.why.toLowerCase().includes(w.toLowerCase())));
 }
 /** One try of a check: its run, then every miss it noted on the way (Ctx.misses). Any miss is a fail with all of them
  *  in why, even when the walk later stopped on a test error: what the app got wrong was seen. */
@@ -79,9 +83,9 @@ export interface GateRun { final: Record<string, Attempt>; tries: Record<string,
 /** Runs every named check to its end (tries decided by decide()), appending each check's row to <out>/checks.tsv as
  *  it ends. exit 0 only when every check passed (or, with expectFail, every check caught its mutation). No check
  *  named = exit 1 with a NAMED STOP summary (Rule 0: a run that checked nothing is never green). */
-export async function runGate(o: { names: string[]; checks: Record<string, Check>; out: string; app: string; deps: Deps;
-  expectFail?: boolean; log?: (s: string) => void }): Promise<GateRun> {
-  const { names, checks, out, app, deps } = o, log = o.log ?? (() => {});
+export async function runGate(o: { names: string[]; checks: Record<string, Check>; out: string; app: string; gateApp?: string; deps: Deps;
+  expectFail?: boolean; expectWhy?: string[]; log?: (s: string) => void }): Promise<GateRun> {
+  const { names, checks, out, app, deps } = o, gateApp = o.gateApp ?? app, log = o.log ?? (() => {});
   mkdirSync(out, { recursive: true });
   const tsv = join(out, 'checks.tsv'); writeFileSync(tsv, '');
   const final: Record<string, Attempt> = {}, all: Record<string, Attempt[]> = {};
@@ -95,7 +99,7 @@ export async function runGate(o: { names: string[]; checks: Record<string, Check
       log(`── ${name}, try ${n}`);
       const ui = deps.ui(join(work, 'flows'));
       const video = deps.sim.record(join(work, 'screen.mp4')), started = Date.now();
-      const ctx: Ctx = { sim: deps.sim, ui, app, work, log, ocr: deps.ocr, pdftext: deps.pdftext, misses: [] };
+      const ctx: Ctx = { sim: deps.sim, ui, app, storeApp: app, gateApp, work, log, ocr: deps.ocr, pdftext: deps.pdftext, misses: [] };
       let a = attempt(() => check.run(ctx), ctx.misses, log);
       ui.saveTree(join(work, 'final-tree.json')); deps.sim.screenshot(join(work, 'final.png'));
       // A crash of the app during the try is an app failure, whatever the check was doing.
@@ -115,7 +119,7 @@ export async function runGate(o: { names: string[]; checks: Record<string, Check
   }
   const lines = Object.entries(final).map(([name, r]) => `${r.result.padEnd(7)} ${name}: ${r.why}`);
   if (o.expectFail) {
-    const missed = names.filter(n => !caught(all[n]!));
+    const missed = names.filter(n => !caught(all[n]!, o.expectWhy));
     return { final, tries: all, exit: missed.length ? 1 : 0, summary: [...lines, missed.length
       ? `MUTATION NOT CAUGHT: ${missed.map(n => `${n} (tries: ${all[n]!.map(t => t.result).join(', ')})`).join(', ')}`
       : `MUTATION CAUGHT: ${names.join(', ')} failed on every try that ran`].join('\n') };
