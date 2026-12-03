@@ -244,7 +244,10 @@ jobs:
           if [ "$HAS_GATE_BUILD" = 'true' ]; then
             if [ -n "$BEFORE_GATE_BUILD" ]; then eval "$BEFORE_GATE_BUILD"; fi
             eval "$GATE_BUILD_ENV"
-            if [ "$MUTATIONS" = '[]' ]; then build apps/gate; fi
+            need_gate=false
+            [ "$MUTATIONS" = '[]' ] && need_gate=true
+            for n in $muts; do [ "$(kind "$n")" = store ] && need_gate=true; done
+            if [ "$need_gate" = 'true' ]; then build apps/gate; fi
             for n in $muts; do
               k=$(kind "$n")
               if [ "$k" != store ]; then mutate "$n" "apps/mut-$n"; fi
@@ -342,6 +345,9 @@ jobs:
               if [ -f "packed/mut-$ITEM.zip" ] || [ -f "packed/mut-$ITEM.zip.enc" ]; then
                 unpack "mut-$ITEM"
                 echo "GATE_APP_PATH=$PWD/apps/mut-$ITEM/$NAME.app" >> "$GITHUB_ENV"
+              elif [ -f "packed/gate.zip" ] || [ -f "packed/gate.zip.enc" ]; then
+                unpack gate
+                echo "GATE_APP_PATH=$PWD/apps/gate/$NAME.app" >> "$GITHUB_ENV"
               else
                 echo "GATE_APP_PATH=$PWD/apps/mut-$ITEM-store/$NAME.app" >> "$GITHUB_ENV"
               fi
