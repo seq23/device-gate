@@ -129,15 +129,20 @@ export class Ui {
     this.swipeRaw(view.x1 + 8, mid + half, mid - half);
   }
   /** Ends typing: a tap in the page margin, outside any button (React Native's scroll view then blurs the box and
-   *  closes the keyboard). Always tapped, keyboard or not: while a box has focus, that scroll view swallows the next
-   *  tap, so a button pressed after typing would do nothing. Then proves no keyboard is on screen. */
+   *  closes the keyboard), only while a keyboard is on screen; up to 3 taps, then a stop. With an open soft keyboard
+   *  that scroll view swallows the next tap, so a button pressed after typing would do nothing. With none on screen
+   *  (once AXe has typed, iOS treats the Simulator as having a hardware keyboard and moves it below the screen) no tap
+   *  is sent: React Native swallows nothing then (ScrollView _keyboardIsDismissible: no soft keyboard, no swallow),
+   *  and the extra tap cost a press: aplayer-mode gate run 48738939329 (11 Dec, delete-account), iOS held the
+   *  end-typing tap and let it go with the next tap ("Email me a 6-digit code") 7 ms apart, and that press was lost. */
   closeKeyboard() {
-    for (let k = 0; k < 3; k++) {
-      const view = region(this.tree(), this.layout);
+    for (let k = 0; ; k++) {
+      const els = this.tree();
+      if (!keyboard(els)) return;
+      if (k === 3) throw new TestError('the keyboard would not close');
+      const view = region(els, this.layout);
       this.tapPoint(view.x1 + 6, view.y1 + 12, 'end-typing');
-      if (!keyboard(this.tree())) return;
     }
-    throw new TestError('the keyboard would not close');
   }
   /** Makes the element's centre clear (see clear()) and returns the point to tap. */
   clearPoint(m: Match, kind: Kind = 'any'): { x: number; y: number } {
