@@ -40,6 +40,50 @@ export function appIds(app: string, read = (key: string) => run('plutil', ['-ext
   return { bundleId: get('CFBundleIdentifier'), process: get('CFBundleExecutable') };
 }
 
+/** How long iOS may take to finish processing an install before the gate stops with SIMULATOR_NOT_SETTLED. Measured
+ *  from simctl install returning to the first settle signal, over the installs in saved gate evidence (ApprovalPrep,
+ *  KeepMyProof, A Player Mode, 7-10 Dec 2026): 2-51 s on most, 61, 85, 97, 116 s on some, 193 s at worst (approvalprep gate run
+ *  48612198957, group C; every tap before it reached the app ~28 s late). 240 s = the worst seen + 25%. */
+export const INSTALL_SETTLE_MS = 240_000;
+/** One entry of `log show --style ndjson` (only the fields read here). */
+interface LogEntry { timestamp?: string; processImagePath?: string; eventMessage?: string }
+/** The log entries that say iOS finished processing the install of `bundleId`, logged at or after `after` (ms):
+ *  searchd's "Apps changed" listing it (Spotlight indexed the new app) or appleaccountd's "App Install Observer" naming
+ *  it. Every other line, an unreadable line, or a line with no readable time is not a signal. */
+export function settleSignals(ndjson: string, bundleId: string, after: number): string[] {
+  const out: string[] = [];
+  for (const line of ndjson.split('\n')) {
+    let e: LogEntry;
+    try { e = JSON.parse(line) as LogEntry; } catch { continue; }
+    const proc = (e.processImagePath ?? '').split('/').pop(), msg = e.eventMessage ?? '';
+    // "2026-12-10 23:14:03.632000-0600" → an absolute time (the offset is in the entry, so no time zone is assumed).
+    const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d{1,3})?)\d*([+-]\d\d)(\d\d)$/.exec(e.timestamp ?? '');
+    const at = m ? Date.parse(`${m[1]}T${m[2]}${m[3]}:${m[4]}`) : NaN;
+    if (!(at >= after) || !msg.includes(bundleId)) continue;
+    if ((proc === 'searchd' && msg.includes('Apps changed')) || (proc === 'appleaccountd' && msg.includes('App Install Observer')))
+      out.push(`${proc} ${Math.round((at - after) / 1000)} s after the install`);
+  }
+  return out;
+}
+/** Waits until the Simulator's log shows iOS finished processing an install that returned at `installed` (ms), polling
+ *  `read(seconds back)` every `every` ms. Until then the Simulator is still busy with it (searchd, appleaccountd,
+ *  assetsd...): taps sent meanwhile reached the app ~28 s late and the first check failed with no app fault
+ *  (approvalprep #248, gate run 48612198957). No signal by `deadline` = TestError NAMED STOP SIMULATOR_NOT_SETTLED:
+ *  the try is not-run, never a pass and never an app failure. A log that cannot be read is never taken as settled. */
+export function waitInstallSettled(o: { bundleId: string; installed: number; read: (secsBack: number) => { status: number; out: string; err: string };
+  deadline?: number; every?: number; now?: () => number; wait?: (ms: number) => void }): string {
+  const { bundleId, installed, read } = o, deadline = o.deadline ?? INSTALL_SETTLE_MS, every = o.every ?? 2_000, now = o.now ?? Date.now, wait = o.wait ?? pause;
+  const after = installed - 1_000; // the host and the Simulator share one clock; 1 s of slack, still after the uninstall
+  let lastErr = '';
+  for (;;) {
+    const r = read(Math.ceil((now() - after) / 1000) + 2);
+    if (r.status !== 0) lastErr = (r.err || r.out).trim().slice(0, 200) || `log show exited ${r.status}`;
+    else { const s = settleSignals(r.out, bundleId, after); if (s.length) return `install settled: ${s[0]}`; }
+    if (now() - installed >= deadline) throw new TestError(`NAMED STOP [SIMULATOR_NOT_SETTLED] iOS had not finished processing the install of ${bundleId} ${Math.round(deadline / 1000)} s after it (no searchd "Apps changed" or appleaccountd "App Install Observer" line naming it${lastErr ? `; the log could not be read: ${lastErr}` : ''}); nothing was judged`);
+    wait(every);
+  }
+}
+
 export class Sim {
   constructor(readonly udid: string, readonly ids: AppIds, private log: (s: string) => void = () => {}) {}
   simctl(args: string[], ok = true, timeout = 120_000) {
@@ -78,7 +122,16 @@ export class Sim {
   }
   /** Launch another installed app by bundle id (e.g. com.apple.DocumentsApp). */
   openOther(bundleId: string) { this.simctl(['launch', this.udid, bundleId]); }
-  install(app: string) { if (!existsSync(app)) throw new TestError(`no app at ${app}`); this.simctl(['install', this.udid, app]); }
+  /** Installs the build, then waits until iOS has finished processing the install (waitInstallSettled), so no check
+   *  starts while the Simulator is still busy with it. */
+  install(app: string) {
+    if (!existsSync(app)) throw new TestError(`no app at ${app}`);
+    this.simctl(['install', this.udid, app]);
+    const installed = Date.now();
+    this.log(waitInstallSettled({ bundleId: this.ids.bundleId, installed, read: secs => run('xcrun', ['simctl', 'spawn', this.udid, 'log', 'show',
+      '--style', 'ndjson', '--last', `${secs}s`, '--predicate',
+      `(process == "searchd" OR process == "appleaccountd") AND eventMessage CONTAINS "${this.ids.bundleId}"`], { timeout: 60_000 }) }));
+  }
   /** A link into the app, as a person's tap on one would open it. */
   openUrl(url: string) { this.simctl(['openurl', this.udid, url]); }
   container(): string {
