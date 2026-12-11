@@ -21,6 +21,9 @@ One copy of the robot for every app: an app keeps only what is its own.
 - `fail`: the app did the wrong thing (an `AppFail`, any `miss`, or a crash). A fail is tried again on a clean
   install; failing twice is a SUSPECTED APP BUG. A pass after a fail is still a fail (unstable).
 - `not-run`: the robot or the Simulator could not do its part. Never a pass.
+- Every install (`sim.install`, so every `freshInstall`) waits until the Simulator's log shows iOS finished
+  processing it (searchd "Apps changed" or appleaccountd "App Install Observer" naming the app), up to 240 s; none
+  by then is `NAMED STOP [SIMULATOR_NOT_SETTLED]`, a not-run try, never blamed on the app.
 - A mutation is caught only when at least one try of its check failed and no try passed.
 - Rule 0: no check, no group, an empty group, no mutation, a check no mutation names, a run with no `checks.tsv` row,
   or a group that uploaded nothing is red, never green.
