@@ -41,8 +41,8 @@ export function appIds(app: string, read = (key: string) => run('plutil', ['-ext
 }
 
 /** How long iOS may take to finish processing an install before the gate stops with SIMULATOR_NOT_SETTLED. Measured
- *  from simctl install returning to the first settle signal, over 30 saved gate tries (ApprovalPrep, KeepMyProof,
- *  A Player Mode, 7-10 Dec 2026): 2-51 s on most, 61, 85, 97, 116 s on some, 193 s at worst (approvalprep gate run
+ *  from simctl install returning to the first settle signal, over the installs in saved gate evidence (ApprovalPrep,
+ *  KeepMyProof, A Player Mode, 7-10 Dec 2026): 2-51 s on most, 61, 85, 97, 116 s on some, 193 s at worst (approvalprep gate run
  *  48612198957, group C; every tap before it reached the app ~28 s late). 240 s = the worst seen + 25%. */
 export const INSTALL_SETTLE_MS = 240_000;
 /** One entry of `log show --style ndjson` (only the fields read here). */
