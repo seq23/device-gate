@@ -8,7 +8,7 @@ folder that holds the app's `package.json` (`app-dir`; `.` when the app is the r
 ## 1. Pin the harness
 
 ```sh
-npm install --save-dev "github:seq23/device-gate#v1.1.0" tsx
+npm install --save-dev "github:seq23/device-gate#v1.4.0" tsx
 ```
 
 `package-lock.json` now holds the exact sha. Use a tag, never a branch.
@@ -88,7 +88,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   gate:
-    uses: seq23/device-gate/.github/workflows/gate.yml@<sha of v1.1.0>   # v1.1.0
+    uses: seq23/device-gate/.github/workflows/gate.yml@<sha of v1.4.0>   # v1.4.0
     with:
       app-name: DreamWedding
       build-paths: src app assets package.json package-lock.json app.json
