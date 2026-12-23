@@ -3,8 +3,11 @@
 // a Layout instead of built in.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clear, elements, find, isTab, keyboard, matches, region, type AxNode, type Layout } from '../src/ui';
-import { appIds } from '../src/sim';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { clear, elements, find, isTab, keyboard, matches, region, Ui, type AxNode, type Layout } from '../src/ui';
+import { appIds, type Sim } from '../src/sim';
 import { ocrLines } from '../src/steps';
 
 const AP: Layout = { tabs: ['Home', 'Write a letter', 'My letters', '☰ More'] };
@@ -71,4 +74,16 @@ test('the app is named by its own Info.plist; an unreadable one is a TestError, 
 
 test('OCR boxes come back in points', () => {
   assert.deepEqual(ocrLines('0.5 0.25 0.1 0.05\tCopy\n', 400, 800), [{ x: 200, y: 200, w: 40, h: 40, text: 'Copy' }]);
+});
+
+test('a drag AXe does not finish marks the finger as possibly still down', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'axe-')), was = process.env.PATH;
+  writeFileSync(join(bin, 'axe'), '#!/bin/sh\nexit 1\n'); chmodSync(join(bin, 'axe'), 0o755);
+  process.env.PATH = `${bin}${delimiter}${was}`;
+  try {
+    const ui = new Ui({ udid: 'test' } as Sim, join(bin, 'flows'), () => {});
+    assert.equal(ui.held, false);
+    assert.throws(() => ui.swipeRaw(10, 500, 100), /swipe failed \(1\)/);
+    assert.equal(ui.held, true);
+  } finally { process.env.PATH = was; }
 });

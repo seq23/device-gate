@@ -85,6 +85,17 @@ test('every check runs to its end whatever another did, one checks.tsv row each,
   assert.equal(r.exit, 1);
 });
 
+test('a tap or drag AXe did not finish reboots the Simulator before anything else, after a last try too', async () => {
+  const deps = fakeDeps(), seen: number[] = [];
+  const cut = (c: Parameters<Check['run']>[0]): never => { (c.ui as Ui).held = true; throw new TestError('swipe failed (-1): spawnSync axe ETIMEDOUT'); };
+  const checks: Record<string, Check> = {
+    a: { min: 1, run: c => { seen.push(deps.reboots); c.ui.steps += 2; return cut(c); } },
+    b: { min: 1, run: walk(2, () => { seen.push(deps.reboots); return 'fine'; }) },
+  };
+  await runGate({ names: ['a', 'b'], checks, out: out(), app: '/x.app', deps });
+  assert.deepEqual(seen, [0, 1, 2, 3], 'every cut-off try is followed by a reboot, the third one before check b');
+});
+
 test('a run passes only when every check passed with its evidence and steps', async () => {
   const ok = { min: 2, run: walk(3, () => 'ok') };
   assert.equal((await runGate({ names: ['a', 'b'], checks: { a: ok, b: ok }, out: out(), app: '/x.app', deps: fakeDeps() })).exit, 0);

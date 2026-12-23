@@ -1,9 +1,9 @@
 # THE DEVICE GATE (reusable): an app's real iPhone build, made in Release for the iOS Simulator from the calling
 # commit, walked by a robot through every check of the app's gate folder, on free GitHub macOS runners.
 # Called by each app (docs/add-a-gate.md):
-#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.1.0, never a branch
+#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.4.0, never a branch
 # The harness code the jobs run is the app's own pinned copy (its package-lock.json resolves
-# "@seq23/device-gate": "github:seq23/device-gate#v1.1.0" to a sha); the plan job stops when that copy's version is
+# "@seq23/device-gate": "github:seq23/device-gate#v1.4.0" to a sha); the plan job stops when that copy's version is
 # not this file's HARNESS_VERSION, so the workflow and the code are always the same release.
 #
 # Jobs: plan (Linux: lint the gate folder, the matrix) → build (one app, or store + gate apps, or one broken app per
@@ -84,7 +84,7 @@ on:
         description: Optional test-store / gate key secret (exposed as GATE_TEST_KEY; required when encrypt-artifacts is true; redacted from evidence)
         required: false
 env:
-  HARNESS_VERSION: 1.1.0
+  HARNESS_VERSION: 1.4.0
   APP: ${{ inputs.app-dir }}
   INSTALL_DIR: ${{ inputs.install-dir || inputs.app-dir }}
   GATE: ${{ inputs.app-dir }}/${{ inputs.gate-dir }}

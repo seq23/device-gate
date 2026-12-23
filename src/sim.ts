@@ -94,8 +94,8 @@ export class Sim {
   terminate() { this.simctl(['terminate', this.udid, this.ids.bundleId], false); }
   /** Shut the Simulator down and boot it again (apps, their data and settings stay). AXe's view of the app can go
    *  blank for the rest of a run (keepmyproof gate run 46188281479). */
-  reboot() {
-    this.log('rebooting the Simulator (AXe saw nothing on screen)');
+  reboot(why = 'AXe saw nothing on screen') {
+    this.log(`rebooting the Simulator (${why})`);
     this.simctl(['shutdown', this.udid], false); this.simctl(['boot', this.udid]); this.simctl(['bootstatus', this.udid, '-b'], true, 300_000);
   }
   launch() { this.simctl(['launch', this.udid, this.ids.bundleId]); }
