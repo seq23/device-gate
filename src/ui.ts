@@ -112,8 +112,12 @@ export class Ui {
   private axe(args: string[]) { return run('axe', [...args, '--udid', this.sim.udid], { timeout: 60_000 }); }
   private act(name: string, args: string[]) {
     const r = this.axe(args);
-    if (r.status !== 0) throw new TestError(`${name} failed (${r.status}): ${(r.err || r.out).trim().slice(-300)}`);
+    if (r.status !== 0) { this.held = true; throw new TestError(`${name} failed (${r.status}): ${(r.err || r.out).trim().slice(-300)}`); }
   }
+  /** A tap, drag or type that AXe did not finish (killed at its time limit, say) can leave a finger or key down in the
+   *  Simulator, which then swallows the next tap; gate.ts reboots before anything else runs (dream-wedding gate run
+   *  51274668704: a drag cut off mid-way, then the next try's tab tap never reached the app). */
+  held = false;
   saveTree(file: string) { try { this.tree(); } catch { /* keep the last one read */ } writeFileSync(file, this.last || '{}'); }
   tapPoint(x: number, y: number, name = 'tap') { this.act(name, ['tap', '-x', String(x), '-y', String(y)]); this.steps++; pause(700); }
   /** A finger-length touch at a point, for views drawn by another process (the share sheet, the print sheet): they

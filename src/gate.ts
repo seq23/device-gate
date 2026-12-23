@@ -111,7 +111,9 @@ export async function runGate(o: { names: string[]; checks: Record<string, Check
       a = evidenced(a, ui.steps, check.min, { 'screen.mp4': size(join(work, 'screen.mp4')), 'final.png': size(join(work, 'final.png')) });
       log(`${name}, try ${n}: ${a.result} (${ui.steps} steps) — ${a.why}`);
       tries.push(a); d = decide(tries);
-      if (d.result === 'again' && a.why.includes(BLIND)) deps.sim.reboot();
+      // A held finger outlives the app and the reinstall, so it is cleared even after a check's last try.
+      if (ui.held) deps.sim.reboot('a tap, drag or type did not finish');
+      else if (d.result === 'again' && a.why.includes(BLIND)) deps.sim.reboot();
     }
     all[name] = tries;
     final[name] = { result: d.result as Result, why: `${d.why} (tries: ${tries.map(t => t.result).join(', ')}; evidence/${name}/)` };
