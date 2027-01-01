@@ -75,6 +75,10 @@ on:
         description: GitHub macOS runner label
         type: string
         default: macos-26
+      device:
+        description: Simulator device type to walk on, e.g. "iPad Air 11-inch" (default '' = the newest iPhone)
+        type: string
+        default: ''
       max-parallel:
         description: Maximum concurrent Simulator jobs
         type: number
@@ -385,11 +389,21 @@ jobs:
           codesign --force --sign - --timestamp=none "$dir/Frameworks/FBControlCore.framework" "$dir/Frameworks/FBSimulatorControl.framework" "$dir/axe"
           echo "$dir" >> "$GITHUB_PATH"
           "$dir/axe" --version | grep -F "$v"
-      - name: Boot an iPhone Simulator
+      - name: Boot the Simulator
         id: sim
         working-directory: .
+        env:
+          DEVICE: ${{ inputs.device }}
         run: |
-          udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid // empty')
+          if [ -n "$DEVICE" ]; then
+            # The named device on the newest iOS runtime. A device this runner cannot make is a stop, never an iPhone instead.
+            type=$(xcrun simctl list devicetypes -j | jq -r --arg d "$DEVICE" '[.devicetypes[] | select(.name == $d or (.name | startswith($d + " (")))] | (map(select(.name | contains("M3")))[0] // last) | .identifier // empty')
+            runtime=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and .platform == "iOS")] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier // empty')
+            [ -n "$type" ] && [ -n "$runtime" ] || { echo "NAMED STOP [GATE_NO_SIMULATOR] no '$DEVICE' on an iOS runtime on this runner"; exit 2; }
+            udid=$(xcrun simctl create "$DEVICE" "$type" "$runtime")
+          else
+            udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid // empty')
+          fi
           [ -n "$udid" ] || { echo "NAMED STOP [GATE_NO_SIMULATOR] no iPhone Simulator runtime on this runner"; exit 2; }
           name=$(xcrun simctl list devices available | grep "$udid" | sed 's/ (.*//; s/^ *//'); runtime=$(xcrun simctl list devices available -j | jq -r --arg u "$udid" '.devices | to_entries[] | select(.value[].udid == $u) | .key' | sed 's/.*SimRuntime\.//')
           xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b > /dev/null
