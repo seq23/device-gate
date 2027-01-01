@@ -1,9 +1,9 @@
 # THE DEVICE GATE (reusable): an app's real iPhone build, made in Release for the iOS Simulator from the calling
 # commit, walked by a robot through every check of the app's gate folder, on free GitHub macOS runners.
 # Called by each app (docs/add-a-gate.md):
-#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.4.0, never a branch
+#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.5.0, never a branch
 # The harness code the jobs run is the app's own pinned copy (its package-lock.json resolves
-# "@seq23/device-gate": "github:seq23/device-gate#v1.4.0" to a sha); the plan job stops when that copy's version is
+# "@seq23/device-gate": "github:seq23/device-gate#v1.5.0" to a sha); the plan job stops when that copy's version is
 # not this file's HARNESS_VERSION, so the workflow and the code are always the same release.
 #
 # Jobs: plan (Linux: lint the gate folder, the matrix) → build (one app, or store + gate apps, or one broken app per
@@ -75,6 +75,10 @@ on:
         description: GitHub macOS runner label
         type: string
         default: macos-26
+      device:
+        description: Simulator device type to walk on, e.g. "iPad Air 11-inch" (default '' = the newest iPhone)
+        type: string
+        default: ''
       max-parallel:
         description: Maximum concurrent Simulator jobs
         type: number
@@ -84,7 +88,7 @@ on:
         description: Optional test-store / gate key secret (exposed as GATE_TEST_KEY; required when encrypt-artifacts is true; redacted from evidence)
         required: false
 env:
-  HARNESS_VERSION: 1.4.0
+  HARNESS_VERSION: 1.5.0
   APP: ${{ inputs.app-dir }}
   INSTALL_DIR: ${{ inputs.install-dir || inputs.app-dir }}
   GATE: ${{ inputs.app-dir }}/${{ inputs.gate-dir }}
@@ -385,11 +389,21 @@ jobs:
           codesign --force --sign - --timestamp=none "$dir/Frameworks/FBControlCore.framework" "$dir/Frameworks/FBSimulatorControl.framework" "$dir/axe"
           echo "$dir" >> "$GITHUB_PATH"
           "$dir/axe" --version | grep -F "$v"
-      - name: Boot an iPhone Simulator
+      - name: Boot the Simulator
         id: sim
         working-directory: .
+        env:
+          DEVICE: ${{ inputs.device }}
         run: |
-          udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid // empty')
+          if [ -n "$DEVICE" ]; then
+            # The named device on the newest iOS runtime. A device this runner cannot make is a stop, never an iPhone instead.
+            type=$(xcrun simctl list devicetypes -j | jq -r --arg d "$DEVICE" '[.devicetypes[] | select(.name == $d or (.name | startswith($d + " (")))] | (map(select(.name | contains("M3")))[0] // last) | .identifier // empty')
+            runtime=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and .platform == "iOS")] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier // empty')
+            [ -n "$type" ] && [ -n "$runtime" ] || { echo "NAMED STOP [GATE_NO_SIMULATOR] no '$DEVICE' on an iOS runtime on this runner"; exit 2; }
+            udid=$(xcrun simctl create "$DEVICE" "$type" "$runtime")
+          else
+            udid=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+( Pro)?$"))] | last | .udid // empty')
+          fi
           [ -n "$udid" ] || { echo "NAMED STOP [GATE_NO_SIMULATOR] no iPhone Simulator runtime on this runner"; exit 2; }
           name=$(xcrun simctl list devices available | grep "$udid" | sed 's/ (.*//; s/^ *//'); runtime=$(xcrun simctl list devices available -j | jq -r --arg u "$udid" '.devices | to_entries[] | select(.value[].udid == $u) | .key' | sed 's/.*SimRuntime\.//')
           xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b > /dev/null
