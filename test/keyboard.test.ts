@@ -20,7 +20,7 @@ function rig(keyboard: 'hidden' | 'visible' | 'stuck', holdReads: number) {
   writeFileSync(state, JSON.stringify({ screen: 'email', value: '', keyboard, holdReads, held: null, taps: [], delivered: [], lost: [] }));
   process.env.PATH = `${dir}:${process.env.PATH}`;
   process.env.FAKE_AXE_STATE = state;
-  const ui = new Ui({ udid: 'fake' } as unknown as Sim, join(dir, 'work'), () => {});
+  const ui = new Ui({ udid: 'fake', screen: () => ({ w: 402, h: 874 }) } as unknown as Sim, join(dir, 'work'), () => {});
   return { ui, st: () => JSON.parse(readFileSync(state, 'utf8')) };
 }
 
