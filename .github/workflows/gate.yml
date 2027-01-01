@@ -187,7 +187,7 @@ jobs:
           # Patches change an app only in a mutation run. A real run leaves them out of the key, so a second gate folder
           # (an iPad walk) with the same build inputs takes the app already built instead of building it again.
           muts=(); [ "$MUTATIONS" = '[]' ] || muts=("$GATE_PATH/mutations")
-          src=$(git ls-tree -r HEAD -- ${{ inputs.build-paths }} "${muts[@]}" | shasum -a 256 | cut -c1-40)
+          src=$(git ls-tree -r HEAD -- ${{ inputs.build-paths }} ${muts[@]+"${muts[@]}"} | shasum -a 256 | cut -c1-40)
           pods=$(git ls-tree -r HEAD -- "$INSTALL_DIR/package-lock.json" "$APP/app.json" "$APP/app.config.ts" "$APP/app.config.js" | shasum -a 256 | cut -c1-40)
           echo "apps=device-gate-v1.1-${{ inputs.app-name }}-$cfg-$(echo "$MUTATIONS" | shasum | cut -c1-12)-$src" >> "$GITHUB_OUTPUT"
           echo "pods=device-gate-pods-${{ runner.os }}-$pods" >> "$GITHUB_OUTPUT"
