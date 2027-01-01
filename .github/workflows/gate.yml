@@ -1,9 +1,9 @@
 # THE DEVICE GATE (reusable): an app's real iPhone build, made in Release for the iOS Simulator from the calling
 # commit, walked by a robot through every check of the app's gate folder, on free GitHub macOS runners.
 # Called by each app (docs/add-a-gate.md):
-#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.5.0, never a branch
+#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.6.0, never a branch
 # The harness code the jobs run is the app's own pinned copy (its package-lock.json resolves
-# "@seq23/device-gate": "github:seq23/device-gate#v1.5.0" to a sha); the plan job stops when that copy's version is
+# "@seq23/device-gate": "github:seq23/device-gate#v1.6.0" to a sha); the plan job stops when that copy's version is
 # not this file's HARNESS_VERSION, so the workflow and the code are always the same release.
 #
 # Jobs: plan (Linux: lint the gate folder, the matrix) → build (one app, or store + gate apps, or one broken app per
@@ -79,6 +79,10 @@ on:
         description: Simulator device type to walk on, e.g. "iPad Air 11-inch" (default '' = the newest iPhone)
         type: string
         default: ''
+      label:
+        description: A second call in the same run needs its own artifact names, e.g. "ipad" (default '' = device-gate-*)
+        type: string
+        default: ''
       max-parallel:
         description: Maximum concurrent Simulator jobs
         type: number
@@ -88,11 +92,12 @@ on:
         description: Optional test-store / gate key secret (exposed as GATE_TEST_KEY; required when encrypt-artifacts is true; redacted from evidence)
         required: false
 env:
-  HARNESS_VERSION: 1.5.0
+  HARNESS_VERSION: 1.6.0
   APP: ${{ inputs.app-dir }}
   INSTALL_DIR: ${{ inputs.install-dir || inputs.app-dir }}
   GATE: ${{ inputs.app-dir }}/${{ inputs.gate-dir }}
   MUTATE: ${{ inputs.mutate }}
+  ART: device-gate${{ inputs.label && format('-{0}', inputs.label) }}
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -133,7 +138,7 @@ jobs:
           mkdir -p harness && cp "$H/src/result.mjs" "$GATE_PATH/groups.json" harness/
       - uses: actions/upload-artifact@v4
         with:
-          name: device-gate-harness
+          name: ${{ env.ART }}-harness
           path: harness/
           retention-days: 3
 
@@ -285,7 +290,7 @@ jobs:
           key: ${{ steps.key.outputs.apps }}
       - uses: actions/upload-artifact@v4
         with:
-          name: device-gate-apps
+          name: ${{ env.ART }}-apps
           path: ${{ inputs.app-dir }}/packed/
           retention-days: 3
 
@@ -324,7 +329,7 @@ jobs:
         working-directory: ${{ inputs.install-dir || inputs.app-dir }}
       - uses: actions/download-artifact@v4
         with:
-          name: device-gate-apps
+          name: ${{ env.ART }}-apps
           path: ${{ inputs.app-dir }}/packed
       - name: Unpack the app
         env:
@@ -443,7 +448,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: device-gate-${{ matrix.item.kind }}-${{ matrix.item.name }}
+          name: ${{ env.ART }}-${{ matrix.item.kind }}-${{ matrix.item.name }}
           path: |
             ${{ inputs.app-dir }}/gate-out/checks.tsv
             ${{ inputs.app-dir }}/gate-out/device.txt
@@ -463,24 +468,24 @@ jobs:
           node-version: ${{ inputs.node-version }}
       - uses: actions/download-artifact@v4
         with:
-          name: device-gate-harness
+          name: ${{ env.ART }}-harness
           path: harness
       - uses: actions/download-artifact@v4
         with:
-          pattern: device-gate-group-*
+          pattern: ${{ env.ART }}-group-*
           path: groups
       - name: One result for every check
         env:
           GROUPS: ${{ needs.plan.outputs.groups }}
         run: |
-          export GATE_DEVICE="$(cat groups/device-gate-group-*/device.txt 2>/dev/null | sort -u | paste -sd';' -)"
+          export GATE_DEVICE="$(cat groups/$ART-group-*/device.txt 2>/dev/null | sort -u | paste -sd';' -)"
           mkdir -p gate-out
-          set +e; node harness/result.mjs --groups harness/groups.json gate-out/result.json $(echo "$GROUPS" | jq -r '.[]' | while read -r g; do echo "$g=groups/device-gate-group-$g/checks.tsv"; done) | tee merge.log; s=${PIPESTATUS[0]}; set -e
+          set +e; node harness/result.mjs --groups harness/groups.json gate-out/result.json $(echo "$GROUPS" | jq -r '.[]' | while read -r g; do echo "$g=groups/$ART-group-$g/checks.tsv"; done) | tee merge.log; s=${PIPESTATUS[0]}; set -e
           { echo '## Device gate (all groups)'; echo; echo "Device: $GATE_DEVICE · commit ${GITHUB_SHA::7}"; echo; echo '```'; cat merge.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $s
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: device-gate-result
+          name: ${{ env.ART }}-result
           path: gate-out/result.json
           retention-days: 30
