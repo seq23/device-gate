@@ -17,7 +17,7 @@ test('the workflow and the code are one release: HARNESS_VERSION is package.json
 
 test('two calls in one run keep their own artifacts: every artifact name and merge path carries the label', () => {
   assert.match(wf, /^\s+ART: device-gate\$\{\{ inputs\.label && format\('-\{0\}', inputs\.label\) \}\}$/m);
-  const names = [...wf.matchAll(/(?:upload|download)-artifact@v4\n(?:\s+if: .*\n)?\s+with:\n\s+(?:name|pattern): (.*)$/gm)].map(x => x[1]);
+  const names = [...wf.matchAll(/(?:upload|download)-artifact@v4\n(?:\s+if: .*\n)?\s+with:\n\s+(?:name|pattern): (.*)$/gm)].map(x => x[1]!);
   assert.ok(names.length >= 7, `artifact steps read: ${names.length}`);
   for (const n of names) assert.ok(n.startsWith('${{ env.ART }}-'), `${n} would collide with the other call`);
   assert.doesNotMatch(wf, /groups\/device-gate-/, 'the merge reads only its own call\'s groups');
