@@ -67,3 +67,11 @@ test('parsePatch reads optional # build: and # expect: lines for two-build and t
   const m = parsePatch('p1', '# check: a, b\n# breaks: broken\n# build: store\n# expect: missing key\n# expect: fallback\ndiff --git a/x b/x\n');
   assert.deepEqual(m, { name: 'p1', checks: ['a', 'b'], breaks: 'broken', build: 'store', expect: ['missing key', 'fallback'] });
 });
+
+test('a header the gate does not read is a problem, never silence', () => {
+  const head = '# check: a\n# breaks: x\n# names: Home\n#expect: Home\n# Expect: Home\n# build: stor\ndiff --git a/x b/x\n+# note: code\n';
+  const p = lint(['a'], { A: ['a'] }, [parsePatch('m', head)]).join('\n');
+  for (const h of ['# names: Home', '#expect: Home', '# Expect: Home', '# build: stor']) assert.ok(p.includes(`does not read "${h}"`), h);
+  assert.doesNotMatch(p, /note: code/);
+  assert.deepEqual(lint(['a'], { A: ['a'] }, [parsePatch('m', '# check: a\n# breaks: x\n# build: gate\n# expect: Home\ndiff --git a/x b/x\n')]), []);
+});
