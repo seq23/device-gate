@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { pause, run, sleep, TestError, type Sim } from './sim';
 
 export interface Box { x1: number; y1: number; x2: number; y2: number }
-export interface El { id?: string; text: string; type: string; box: Box; enabled: boolean; value: string }
+export interface El { id?: string; text: string; type: string; box: Box; enabled: boolean; value: string; window?: Box }
 export type Match = string | RegExp;
 
 export interface AxNode { AXUniqueId?: string | null; AXLabel?: string | null; AXValue?: string | null; title?: string | null; type?: string | null;
@@ -26,6 +26,20 @@ export function elements(root: AxNode | AxNode[]): El[] {
   };
   for (const r of Array.isArray(root) ? root : [root]) walk(r, false);
   return out;
+}
+/** An app built for iPhone only runs on an iPad in a small window that iOS draws bigger, centred on the screen. AXe
+ *  reads that app's frames in the app's own points, while its tap, drag and the screenshot use the screen's points, so
+ *  every read is moved onto the screen here (ApprovalPrep gate run 53161123688: 77 taps at 188,247 of a button drawn at
+ *  410,436). The root becomes the whole screen (screenshot positions are read against it) and keeps the app's window,
+ *  which region() stays inside. An app that fills the screen (on an iPhone, or an iPad app) is left as it is. */
+export function onScreen(els: El[], screen: { w: number; h: number }): El[] {
+  const root = els[0];
+  if (!root || root.type !== 'Application' || root.box.x1 !== 0 || root.box.y1 !== 0) return els;
+  const w = root.box.x2, h = root.box.y2;
+  if (w >= screen.w - 1 || h >= screen.h - 1) return els;
+  const s = Math.min(screen.w / w, screen.h / h), left = (screen.w - w * s) / 2, top = (screen.h - h * s) / 2;
+  const map = (b: Box): Box => ({ x1: Math.round(left + b.x1 * s), y1: Math.round(top + b.y1 * s), x2: Math.round(left + b.x2 * s), y2: Math.round(top + b.y2 * s) });
+  return els.map((e, i) => i ? { ...e, box: map(e.box) } : { ...e, box: { x1: 0, y1: 0, x2: screen.w, y2: screen.h }, window: map(e.box) });
 }
 /** The iOS keyboard as AXe's describe-ui gives it: a Group with one of these ids, its keys ("q", "shift", "return")
  *  as its children (gate run 46207052435, website-order-refused). Everything under it is the keyboard, never a target:
@@ -56,7 +70,7 @@ const overlaps = (a: Box, b: Box) => Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)
 /** The keyboard's box on screen, or null. A closed keyboard stays in AXe's tree, moved below the screen (y 874 or 952
  *  on an 874 pt screen, gate run 46212349388), so only the part on screen counts. */
 export function keyboard(els: El[]): Box | null {
-  const bottom = els[0]?.box.y2 ?? 874;
+  const bottom = els[0]?.window?.y2 ?? els[0]?.box.y2 ?? 874;
   const ks = els.filter(e => e.type === 'Keyboard' && e.box.y1 < bottom - 1).map(e => ({ ...e.box, y2: Math.min(e.box.y2, bottom) }));
   return ks.length ? { x1: Math.min(...ks.map(b => b.x1)), y1: Math.min(...ks.map(b => b.y1)), x2: Math.max(...ks.map(b => b.x2)), y2: Math.max(...ks.map(b => b.y2)) } : null;
 }
@@ -71,11 +85,11 @@ export const HEADER = /^(← )?Back$|^(✕ )?Close$/;
 /** The part of the screen a tap can reach: the page's scroll view (under the stack header and the screen title),
  *  above the tab bar. With no scroll view: under the header or the status bar. */
 export function region(els: El[], layout: Layout = {}): Box {
-  const screen = els[0]?.box ?? { x1: 0, y1: 0, x2: 402, y2: 874 }, h = screen.y2 - screen.y1;
-  const tabs = els.filter(e => isTab(layout, e.text) && e.box.y1 > h * 0.8);
-  const head = els.filter(e => (layout.header ?? HEADER).test(e.text) && e.box.y2 < h * 0.25);
+  const screen = els[0]?.window ?? els[0]?.box ?? { x1: 0, y1: 0, x2: 402, y2: 874 }, h = screen.y2 - screen.y1;
+  const tabs = els.filter(e => isTab(layout, e.text) && e.box.y1 > screen.y1 + h * 0.8);
+  const head = els.filter(e => (layout.header ?? HEADER).test(e.text) && e.box.y2 < screen.y1 + h * 0.25);
   const page = els.filter(e => e.type === 'ScrollArea' && e.box.y1 >= screen.y1 && e.box.y2 <= screen.y2).sort((a, b) => (b.box.y2 - b.box.y1) - (a.box.y2 - a.box.y1))[0];
-  const y1 = Math.max(head.length ? Math.max(...head.map(e => e.box.y2)) + 4 : 54, page ? page.box.y1 : 0);
+  const y1 = Math.max(head.length ? Math.max(...head.map(e => e.box.y2)) + 4 : screen.y1 + 54, page ? page.box.y1 : 0);
   const y2 = Math.min(tabs.length ? Math.min(...tabs.map(e => e.box.y1)) - 2 : screen.y2 - 34, page ? page.box.y2 : screen.y2);
   return { x1: screen.x1, x2: screen.x2, y1, y2 };
 }
@@ -103,7 +117,9 @@ export class Ui {
     for (let k = 0; k < 3; k++) {
       const r = this.axe(['describe-ui']);
       const at = r.out.search(/[[{]/);
-      if (r.status === 0 && at >= 0) { try { this.last = r.out.slice(at); return elements(JSON.parse(this.last)); } catch { /* retried */ } }
+      let els: El[] | null = null;
+      if (r.status === 0 && at >= 0) { try { this.last = r.out.slice(at); els = elements(JSON.parse(this.last)); } catch { /* retried */ } }
+      if (els) return onScreen(els, this.sim.screen());
       this.log(`screen read failed (${r.status}): ${(r.err || r.out).trim().slice(-300)}`);
       pause(1000);
     }

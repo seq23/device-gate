@@ -91,6 +91,15 @@ export class Sim {
     if (ok && r.status !== 0) throw new TestError(`simctl ${args[0]} failed (${r.status}): ${(r.err || r.out).trim().slice(0, 300)}`);
     return r;
   }
+  private points?: { w: number; h: number };
+  /** The screen's size in points: its pixels over its scale, as the Simulator's own environment says them. */
+  screen(): { w: number; h: number } {
+    if (this.points) return this.points;
+    const read = (name: string) => Number(this.simctl(['getenv', this.udid, `SIMULATOR_MAINSCREEN_${name}`]).out.trim());
+    const w = read('WIDTH'), h = read('HEIGHT'), scale = read('SCALE');
+    if (!(w > 0 && h > 0 && scale > 0)) throw new TestError(`the Simulator gave no screen size (width ${w}, height ${h}, scale ${scale})`);
+    return this.points = { w: w / scale, h: h / scale };
+  }
   terminate() { this.simctl(['terminate', this.udid, this.ids.bundleId], false); }
   /** Shut the Simulator down and boot it again (apps, their data and settings stay). AXe's view of the app can go
    *  blank for the rest of a run (keepmyproof gate run 46188281479). */

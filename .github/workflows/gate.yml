@@ -1,9 +1,9 @@
 # THE DEVICE GATE (reusable): an app's real iPhone build, made in Release for the iOS Simulator from the calling
 # commit, walked by a robot through every check of the app's gate folder, on free GitHub macOS runners.
 # Called by each app (docs/add-a-gate.md):
-#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.6.0, never a branch
+#   uses: seq23/device-gate/.github/workflows/gate.yml@<sha>   # v1.7.0, never a branch
 # The harness code the jobs run is the app's own pinned copy (its package-lock.json resolves
-# "@seq23/device-gate": "github:seq23/device-gate#v1.6.0" to a sha); the plan job stops when that copy's version is
+# "@seq23/device-gate": "github:seq23/device-gate#v1.7.0" to a sha); the plan job stops when that copy's version is
 # not this file's HARNESS_VERSION, so the workflow and the code are always the same release.
 #
 # Jobs: plan (Linux: lint the gate folder, the matrix) → build (one app, or store + gate apps, or one broken app per
@@ -92,7 +92,7 @@ on:
         description: Optional test-store / gate key secret (exposed as GATE_TEST_KEY; required when encrypt-artifacts is true; redacted from evidence)
         required: false
 env:
-  HARNESS_VERSION: 1.6.0
+  HARNESS_VERSION: 1.7.0
   APP: ${{ inputs.app-dir }}
   INSTALL_DIR: ${{ inputs.install-dir || inputs.app-dir }}
   GATE: ${{ inputs.app-dir }}/${{ inputs.gate-dir }}
@@ -184,7 +184,10 @@ jobs:
         run: |
           [ -n "$(git ls-tree -r HEAD -- ${{ inputs.build-paths }})" ] || { echo "NAMED STOP [GATE_NO_SOURCES] build-paths match no file"; exit 2; }
           cfg=$(printf '%s\n%s\n%s\n%s\n%s\n' "$GATE_ENV_CFG" "$PRE_CFG" "$BEFORE_CFG" "$BEFORE_GATE_CFG" "$ENC_CFG" | shasum -a 256 | cut -c1-12)
-          src=$(git ls-tree -r HEAD -- ${{ inputs.build-paths }} "$GATE_PATH/mutations" | shasum -a 256 | cut -c1-40)
+          # Patches change an app only in a mutation run. A real run leaves them out of the key, so a second gate folder
+          # (an iPad walk) with the same build inputs takes the app already built instead of building it again.
+          muts=(); [ "$MUTATIONS" = '[]' ] || muts=("$GATE_PATH/mutations")
+          src=$(git ls-tree -r HEAD -- ${{ inputs.build-paths }} ${muts[@]+"${muts[@]}"} | shasum -a 256 | cut -c1-40)
           pods=$(git ls-tree -r HEAD -- "$INSTALL_DIR/package-lock.json" "$APP/app.json" "$APP/app.config.ts" "$APP/app.config.js" | shasum -a 256 | cut -c1-40)
           echo "apps=device-gate-v1.1-${{ inputs.app-name }}-$cfg-$(echo "$MUTATIONS" | shasum | cut -c1-12)-$src" >> "$GITHUB_OUTPUT"
           echo "pods=device-gate-pods-${{ runner.os }}-$pods" >> "$GITHUB_OUTPUT"

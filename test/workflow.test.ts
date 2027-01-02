@@ -2,7 +2,9 @@
 // and checksum, every group and mutation runs (fail-fast off), and an empty plan or a missing checks.tsv is red.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = join(__dirname, '..');
@@ -71,4 +73,25 @@ test('docs/add-a-gate.md triggers are cron, workflow_dispatch, and device-gate/m
   assert.match(yaml, /branches:\s*\['device-gate\/mutate\*\*'\]/);
   assert.doesNotMatch(yaml, /pull_request:/);
   assert.doesNotMatch(yaml, /branches:\s*\[main/);
+});
+
+test('a real run of a second gate folder takes the app already built; a mutation run never shares one', () => {
+  const lines = wf.split('\n');
+  const from = lines.findIndex(l => l.includes("muts=(); [ \"$MUTATIONS\" = '[]' ]"));
+  const to = lines.findIndex((l, i) => i > from && l.trim().startsWith('src=$('));
+  assert.ok(from > 0 && to > from, 'the source key is computed here');
+  const script = [...lines.slice(from, to + 1), 'echo "$src"'].join('\n').replace('${{ inputs.build-paths }}', 'app');
+  const repo = mkdtempSync(join(tmpdir(), 'gate-key-'));
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: repo });
+  git('init', '-q');
+  for (const f of ['app/a.js', 'iphone/mutations/one.patch', 'ipad/mutations/two.patch']) {
+    mkdirSync(join(repo, f, '..'), { recursive: true });
+    writeFileSync(join(repo, f), f);
+  }
+  git('add', '.'); git('commit', '-qm', 'x');
+  const key = (gate: string, mutations: string) => execFileSync('bash', ['-euo', 'pipefail', '-c', script], { cwd: repo, encoding: 'utf8', env: { ...process.env, GATE_PATH: gate, MUTATIONS: mutations } }).trim();
+  assert.match(key('iphone', '[]'), /^[0-9a-f]{40}$/);
+  assert.equal(key('ipad', '[]'), key('iphone', '[]'));
+  assert.notEqual(key('ipad', '["two"]'), key('iphone', '["one"]'));
+  assert.notEqual(key('iphone', '["one"]'), key('iphone', '[]'));
 });
