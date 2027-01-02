@@ -7,7 +7,10 @@ import { spawnSync } from 'node:child_process';
 // @ts-ignore plain JavaScript module
 import { groupsOf } from './result.mjs';
 
-export interface Mutation { name: string; checks: string[]; breaks: string; build?: 'store' | 'gate'; expect?: string[] }
+export interface Mutation { name: string; checks: string[]; breaks: string; build?: 'store' | 'gate'; expect?: string[]; unread?: string[] }
+/** The "# word:" lines above the diff that parsePatch reads. Any other is refused by lint: a misspelt "# expect:"
+ *  would otherwise let any failure pass as the right one. */
+const HEADERS = ['check', 'breaks', 'build', 'expect'];
 /** A mutation patch's header: "# check: a,b" (the checks it must make fail), "# breaks: what it breaks",
  *  optional "# build: store|gate", and optional "# expect: <substring>" lines. */
 export function parsePatch(name: string, text: string): Mutation {
@@ -15,7 +18,10 @@ export function parsePatch(name: string, text: string): Mutation {
   const buildRaw = head('build');
   const build = buildRaw === 'store' || buildRaw === 'gate' ? buildRaw : undefined;
   const expect = [...text.matchAll(/^# expect: (.*)$/gm)].map(m => m[1]!.trim()).filter(Boolean);
-  return { name, checks: head('check').split(',').map(s => s.trim()).filter(Boolean), breaks: head('breaks'), ...(build ? { build } : {}), ...(expect.length ? { expect } : {}) };
+  const unread = [...text.split(/^diff --git /m)[0]!.matchAll(/^#[ \t]*([A-Za-z][\w-]*)[ \t]*:.*$/gm)]
+    .filter(m => !HEADERS.some(h => m[0].startsWith(`# ${h}: `))).map(m => m[0].trim());
+  if (buildRaw && !build) unread.push(`# build: ${buildRaw}`);
+  return { name, checks: head('check').split(',').map(s => s.trim()).filter(Boolean), breaks: head('breaks'), ...(build ? { build } : {}), ...(expect.length ? { expect } : {}), ...(unread.length ? { unread } : {}) };
 }
 /** The app's mutations/*.patch, by name (file name without .patch). */
 export function readMutations(dir: string): Mutation[] {
@@ -43,6 +49,7 @@ export function lint(checks: string[], groups: Record<string, string[]>, mutatio
     if (!mutations.some(m => m.checks.includes(c))) p.push(`check ${c}: no mutation patch names it (# check:), so nothing proves it can fail`);
   }
   for (const m of mutations) {
+    for (const h of m.unread ?? []) p.push(`mutation ${m.name}: the gate does not read "${h}" (it reads # check:, # breaks:, # build: store|gate, # expect:)`);
     if (!m.checks.length) p.push(`mutation ${m.name}: no "# check:" line`);
     for (const c of m.checks) if (!checks.includes(c)) p.push(`mutation ${m.name} names "${c}", which is not a check`);
     const why = applies(m); if (why) p.push(`mutation ${m.name}: no longer applies (${why})`);

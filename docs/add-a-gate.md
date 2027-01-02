@@ -8,7 +8,7 @@ folder that holds the app's `package.json` (`app-dir`; `.` when the app is the r
 ## 1. Pin the harness
 
 ```sh
-npm install --save-dev "github:seq23/device-gate#v1.5.0" tsx
+npm install --save-dev "github:seq23/device-gate#v1.7.1" tsx
 ```
 
 `package-lock.json` now holds the exact sha. Use a tag, never a branch.
@@ -53,7 +53,7 @@ Rules the review holds you to:
 
 **`mutations/<name>.patch`**: one per way the app can break, from the repo root (`git diff` output), with a header.
 Every check must be named by at least one patch. Optional headers: `# build: store` (build under clean store env) and
-`# expect: <substring>` (the failing check's `why` must mention `<substring>`).
+`# expect: <substring>` (the failing check's `why` must mention `<substring>`). Lint refuses any other `# word:` line above the diff.
 
 ```
 # check: first-open
@@ -88,7 +88,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   gate:
-    uses: seq23/device-gate/.github/workflows/gate.yml@<sha of v1.5.0>   # v1.5.0
+    uses: seq23/device-gate/.github/workflows/gate.yml@<sha of v1.7.1>   # v1.7.1
     with:
       app-name: DreamWedding
       build-paths: src app assets package.json package-lock.json app.json

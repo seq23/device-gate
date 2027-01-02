@@ -15,6 +15,8 @@ test('the workflow and the code are one release: HARNESS_VERSION is package.json
   assert.equal(/^\s+HARNESS_VERSION: (\S+)$/m.exec(wf)?.[1], pkg.version);
   assert.match(wf, /GATE_HARNESS_MISMATCH/);
   assert.ok(wf.includes(`# v${pkg.version}, never a branch`), 'the usage line names this release');
+  const doc = readFileSync(join(root, 'docs', 'add-a-gate.md'), 'utf8');
+  assert.ok(doc.includes(`device-gate#v${pkg.version}"`) && doc.includes(`<sha of v${pkg.version}>   # v${pkg.version}`), 'a new app is told to pin this release');
 });
 
 test('two calls in one run keep their own artifacts: every artifact name and merge path carries the label', () => {
@@ -94,4 +96,31 @@ test('a real run of a second gate folder takes the app already built; a mutation
   assert.equal(key('ipad', '[]'), key('iphone', '[]'));
   assert.notEqual(key('ipad', '["two"]'), key('iphone', '["one"]'));
   assert.notEqual(key('iphone', '["one"]'), key('iphone', '[]'));
+});
+
+test('a Simulator that cannot be made or booted stops by name', () => {
+  const step = wf.slice(wf.indexOf('- name: Boot the Simulator'), wf.indexOf('- name: Walk the checks'));
+  const script = step.slice(step.indexOf('run: |\n') + 7).replace(/^ {10}/gm, '');
+  const dir = mkdtempSync(join(tmpdir(), 'sim-'));
+  writeFileSync(join(dir, 'xcrun'), `#!/bin/bash
+[ "$2" = "$FAIL" ] && exit 1
+case "$*" in
+  "simctl list devicetypes -j") echo '{"devicetypes":[{"name":"iPad Air 11-inch (M3)","identifier":"T"}]}';;
+  "simctl list runtimes -j") echo '{"runtimes":[{"isAvailable":true,"platform":"iOS","version":"26.0","identifier":"R"}]}';;
+  "simctl create "*) echo U1;;
+  "simctl list devices available -j") echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-0":[{"udid":"U1"}]}}';;
+  "simctl list devices available") echo "    iPad Air (U1) (Shutdown)";;
+esac
+`, { mode: 0o755 });
+  const boot = (fail: string) => {
+    try {
+      return { code: 0, out: execFileSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, DEVICE: 'iPad Air 11-inch', FAIL: fail, GITHUB_OUTPUT: join(dir, 'out') } }) };
+    } catch (e) { const x = e as { status: number; stdout: string }; return { code: x.status, out: x.stdout }; }
+  };
+  assert.deepEqual(boot('none'), { code: 0, out: '' });
+  for (const fail of ['create', 'boot', 'bootstatus']) {
+    const r = boot(fail);
+    assert.equal(r.code, 2, fail);
+    assert.match(r.out, /NAMED STOP \[GATE_SIM_NOT_BOOTED\]/, fail);
+  }
 });
